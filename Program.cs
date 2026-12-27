@@ -42,10 +42,11 @@ sealed class MainForm : Form
     readonly FlowLayoutPanel path = new FlowLayoutPanel { Anchor = AnchorStyles.Left | AnchorStyles.Right, AutoSize = true, AccessibleName = "Ścieżka" }; // wraps, so a long path stays visible
     readonly ToolTip tip = new ToolTip();
     readonly Label status = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false, ForeColor = Soft };
-    readonly Button copy, up, rescan, pick, clean, health, report, show, delete;
+    readonly Button copy, update, up, rescan, pick, clean, health, report, show, delete;
     readonly ComboBox views = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Widok" };
     readonly Treemap map;
-    readonly Timer progress = new Timer { Interval = 200 };
+    readonly Timer progress = new Timer { Interval = 200 }, hourly = new Timer { Interval = 60 * 60 * 1000 };
+    Release available; // a newer version, or null
 
     Node folder; // the open folder, null before the first scan
     List<Node> rows = new List<Node>();
@@ -90,6 +91,9 @@ sealed class MainForm : Form
         clean = MakeButton("Czyszczenie…", () => { using (var f = new CleanForm(this, S)) f.ShowDialog(this); LoadDrives(); });
         health = MakeButton("Stan dysków…", () => { using (var f = new HealthForm(this, S)) f.ShowDialog(this); });
         report = MakeButton("Raport dla klienta…", MakeReport);
+        update = MakeButton("Sprawdź aktualizacje", UpdateClicked);
+        hourly.Tick += (s, e) => CheckForUpdate(false);
+        Shown += (s, e) => { hourly.Start(); CheckForUpdate(false); };
         views.Items.AddRange(new object[] { "Foldery", "Co urosło", "Największe pliki", "Stare duże pliki", "Duplikaty", "Rodzaje plików", "Mapa" });
         views.SelectedIndex = 0;
         views.Width = S(150);
@@ -122,7 +126,7 @@ sealed class MainForm : Form
 
         var left = new Panel { Dock = DockStyle.Left, Width = S(250), BackColor = Paper, Padding = new Padding(S(10)) };
         var tools = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true };
-        foreach (Button b in new[] { pick, clean, health, report })
+        foreach (Button b in new[] { pick, clean, health, report, update })
         {
             b.MinimumSize = new Size(S(222), 0);
             tools.Controls.Add(b);
@@ -140,7 +144,7 @@ sealed class MainForm : Form
         Controls.Add(bottom);
         Controls.Add(left);
 
-        progress.Tick += (s, e) => { if (job != null) hint.Text = jobText + "\n\n" + Files.Format(job.Bytes) + ", plików: " + job.Files.ToString("N0"); };
+        progress.Tick += (s, e) => { if (job != null) hint.Text = jobText + "\n\n" + Files.Format(job.Bytes) + (job.Files == 0 ? "" : ", plików: " + job.Files.ToString("N0")); };
         LoadDrives();
         UpdateButtons();
     }
@@ -314,7 +318,7 @@ sealed class MainForm : Form
         list.Visible = Ready && Mode != FolderView.Map;
         map.Visible = Ready && Mode == FolderView.Map;
         hint.Visible = !Ready;
-        path.Enabled = drives.Enabled = pick.Enabled = clean.Enabled = views.Enabled = !busy;
+        path.Enabled = update.Enabled = drives.Enabled = pick.Enabled = clean.Enabled = views.Enabled = !busy;
         rescan.Text = job != null ? "Zatrzymaj" : "Skanuj ponownie";
         UpdateButtons();
     }
@@ -581,6 +585,52 @@ sealed class MainForm : Form
     {
         var s = Selection();
         if (s.Count > 0) Process.Start(Explorer, "/select,\"" + s[0].FullPath + "\"");
+    }
+
+    // --- updates ---
+
+    async void CheckForUpdate(bool asked)
+    {
+        string answer;
+        try
+        {
+            Release found = await Task.Run(() => Release.Check());
+            if (IsDisposed) return;
+            available = found;
+            update.Text = found == null ? "Sprawdź aktualizacje" : "Nowa wersja " + found.Version + ": aktualizuj";
+            update.BackColor = found == null ? Color.White : Signal;
+            answer = found == null ? "Masz najnowszą wersję: " + App.Version + "." : "Dostępna jest wersja " + found.Version + ".";
+        }
+        // No connection, or an answer that is not a release. The hourly check stays quiet and tries again later.
+        catch (Exception) { answer = "Nie udało się sprawdzić aktualizacji. Sprawdź połączenie z internetem."; }
+        if (asked && !IsDisposed) status.Text = answer;
+    }
+
+    async void UpdateClicked()
+    {
+        if (busy) return;
+        if (available == null) { status.Text = "Sprawdzanie aktualizacji…"; CheckForUpdate(true); return; }
+        if (!Release.IsInstalled)
+        {
+            if (MessageBox.Show(this, "Ta kopia działa bez instalacji, więc nową trzeba pobrać ręcznie. Otworzyć stronę pobierania?", App.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Process.Start(Explorer, Release.Page);
+            return;
+        }
+        Release u = available;
+        if (MessageBox.Show(this, "Zaktualizować z " + App.Version + " do " + u.Version + "? Program zamknie się i uruchomi ponownie.", App.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        try
+        {
+            var j = new Job();
+            string file = await RunJob(j, "Pobieranie wersji " + u.Version, () => u.Download(j));
+            if (file == null) return;
+            u.Run(file, f => Process.Start(f, "/update"));
+            Close();
+        }
+        catch (Exception e)
+        {
+            var refused = e as System.ComponentModel.Win32Exception;
+            if (!IsDisposed && (refused == null || refused.NativeErrorCode != 1223)) // 1223: the user said no to the administrator prompt
+                MessageBox.Show(this, "Aktualizacja się nie udała: " + e.Message, App.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     // --- deleting ---

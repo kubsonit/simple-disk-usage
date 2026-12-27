@@ -8,6 +8,10 @@ Uruchom `SimpleDiskUsage-Setup.exe`. Program odinstalujesz w Ustawieniach Window
 
 Instalacja bez pytań, na przykład na komputerze klienta: `SimpleDiskUsage-Setup.exe /S`. Bez instalacji wystarczy skopiować samo `SimpleDiskUsage.exe` na pendrive.
 
+## Aktualizacje
+
+Program sprawdza wydania na GitHubie przy starcie i co godzinę. Gdy jest nowa wersja, dolny przycisk po lewej robi się czerwony i pobiera ją, instaluje i uruchamia program ponownie. Kopia bez instalacji otwiera tylko stronę pobierania.
+
 ## Obsługa
 
 | Akcja | Klawisz lub mysz |

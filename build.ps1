@@ -3,7 +3,7 @@ Set-Location $PSScriptRoot
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $common = '/nologo', '/target:winexe', '/platform:x64', '/optimize', '/codepage:65001', '/win32icon:app.ico', '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll'
 
-& $csc $common /win32manifest:app.manifest /r:Microsoft.CSharp.dll /r:System.Core.dll /resource:logo.svg,logo /out:SimpleDiskUsage.exe Program.cs Scanner.cs Analysis.cs Smart.cs Cleaner.cs Treemap.cs Report.cs SelfTest.cs Version.cs
+& $csc $common /win32manifest:app.manifest /r:Microsoft.CSharp.dll /r:System.Core.dll /r:System.Web.Extensions.dll /resource:logo.svg,logo /out:SimpleDiskUsage.exe Program.cs Scanner.cs Analysis.cs Smart.cs Cleaner.cs Treemap.cs Report.cs Updates.cs SelfTest.cs Version.cs
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 $env:__COMPAT_LAYER = 'RunAsInvoker' # no administrator prompt for the test

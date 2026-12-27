@@ -17,6 +17,7 @@ static class SelfTest
             Check(!Files.IsProtected(p), "should not be protected: " + p);
         Check(Files.Format(0) == "0 B" && Files.Format(1536) == 1.5.ToString("0.00") + " KB" && Files.Format(1L << 40) == 1.0.ToString("0.00") + " TB", "Format");
 
+        Updating();
         string root = Path.Combine(Path.GetTempPath(), "sdu-" + Guid.NewGuid().ToString("N"));
         string outside = root + "-outside";
         try
@@ -64,6 +65,35 @@ static class SelfTest
         File.SetCreationTime(file, t);
         File.SetLastWriteTime(file, t);
         File.SetLastAccessTime(file, t);
+    }
+
+    static void Updating()
+    {
+        Func<string, string, string, string> json = (tag, repo, digest) => "{\"tag_name\":\"" + tag + "\",\"assets\":[{\"name\":\"SimpleDiskUsage-Setup.exe\",\"browser_download_url\":\"https://github.com/" + repo + "/releases/download/x/SimpleDiskUsage-Setup.exe\",\"digest\":" + digest + "}]}";
+        const string mine = "kubsonit/simple-disk-usage", digestText = "\"sha256:AB\"";
+        Check(Release.Parse(json("v1.10.0", mine, digestText), "1.9.0").Version == "1.10.0", "newer version");
+        Check(Release.Parse(json("v1.9.0", mine, digestText), "1.9.0") == null && Release.Parse(json("v1.8.0", mine, digestText), "1.9.0") == null, "same or older version");
+        Check(Release.Parse(json("v2.0.0", "someone/else", digestText), "1.9.0") == null && Release.Parse(json("v2.0.0", mine, "null"), "1.9.0") == null && Release.Parse("{\"tag_name\":\"v2.0.0\",\"assets\":[]}", "1.9.0") == null, "unsafe release");
+
+        string source = Path.GetTempFileName(), copy = null;
+        try
+        {
+            File.WriteAllText(source, "abc");
+            var u = new Release { Url = new Uri(source).AbsoluteUri, Sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" };
+            copy = u.Download(new Job());
+            bool started = false;
+            u.Run(copy, f =>
+            {
+                started = true;
+                try { File.WriteAllText(f, "evil"); Check(false, "installer can be replaced"); } catch (IOException) { }
+            });
+            Check(started, "download");
+            File.WriteAllText(copy, "abd");
+            started = false;
+            try { u.Run(copy, f => started = true); Check(false, "damaged installer accepted"); } catch (InvalidDataException) { }
+            Check(!started, "damaged installer started");
+        }
+        finally { File.Delete(source); if (copy != null) Directory.Delete(Path.GetDirectoryName(copy), true); }
     }
 
     static void Questions(string root)

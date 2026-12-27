@@ -1,5 +1,5 @@
 // Installer and uninstaller in one file. The program is embedded as the resource "app".
-// /S installs without questions, "/uninstall" removes the program (add /S to skip the question).
+// /S installs without questions, /update does the same after the running program closes and then starts it again, "/uninstall" removes the program (add /S to skip the question).
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -29,6 +29,7 @@ static class Setup
                 Uninstall();
                 if (!silent) MessageBox.Show("Program został odinstalowany.", App.Name);
             }
+            else if (args.Contains("/update")) Process.Start(Update());
             else if (silent) Install(DefaultFolder(), false);
             else Application.Run(new SetupForm());
             return 0;
@@ -82,6 +83,15 @@ static class Setup
             link.Save();
         }
         return exe;
+    }
+
+    static string Update()
+    {
+        string folder = DefaultFolder(), exe = Path.Combine(folder, Exe);
+        for (int i = 0; File.Exists(exe); i++) // the old program needs a moment to close
+            try { File.Open(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Close(); break; }
+            catch (IOException) { if (i == 40) throw; System.Threading.Thread.Sleep(250); }
+        return Install(folder, false); // an existing desktop shortcut stays
     }
 
     static void Uninstall()
