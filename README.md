@@ -62,3 +62,5 @@ Używa kompilatora wbudowanego w Windows, uruchamia test i tworzy program oraz i
 ## Licencja
 
 [MIT](LICENSE)
+
+Licencja nie obejmuje logo kubson (plik `logo.svg`, także wbudowany w program). Wszelkie prawa do logo są zastrzeżone. Jeśli rozpowszechniasz własną wersję programu, podmień je na swoje.
