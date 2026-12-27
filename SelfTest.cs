@@ -42,6 +42,9 @@ static class SelfTest
 
             Questions(root + "-q");
             Cleaning(root + "-c", outside);
+            Moving(root + "-m");
+            Remembering(root + "-h");
+            Advising();
 
             Node a = tree.Children[0], small = a.Children.Single(n => n.Name == "small");
             Check(Files.Delete(IntPtr.Zero, new[] { small.FullPath }, true) == null && Files.IsGone(small.FullPath), "delete file");
@@ -53,7 +56,7 @@ static class SelfTest
         finally
         {
             foreach (string link in new[] { root + @"\a\loop", root + @"\a\out" }) if (Directory.Exists(link)) Directory.Delete(link);
-            foreach (string d in new[] { root + "-q", root + "-c", root, outside }) if (Directory.Exists(d)) Directory.Delete(d, true);
+            foreach (string d in new[] { root + "-q", root + "-c", root + "-m", root + "-h", root, outside }) if (Directory.Exists(d)) Directory.Delete(d, true);
         }
     }
 
@@ -117,7 +120,7 @@ static class SelfTest
         Check(Analysis.TypeOfFolder(@"C:\Windows\x") == Analysis.Programs && Analysis.TypeOfFolder(@"D:\a\Windows") == null && Analysis.TypeOfFolder(@"C:\Program Files (x86)\Steam\steamapps") == Analysis.Games, "type of folder");
         var old = Analysis.Old(tree, 10);
         Check(old.Count == 1 && old[0].Name == "old.bin", "old files");
-        var twins = Analysis.Duplicates(tree, new Job());
+        var twins = Analysis.Duplicates(Analysis.AllFiles(tree, true), new Job());
         Check(twins.Count == 1 && twins[0].Count == 2 && twins[0].Any(n => n.Name == "film copy.mp4"), "duplicates");
 
         string keep = Snapshot.Folder;
@@ -142,8 +145,8 @@ static class SelfTest
 
         var top = Analysis.TopFolders(tree, (n, p) => n.Size, 5);
         Check(top[0].Key.Name == "a&b", "top folders");
-        string html = Report.Build(tree, null, new List<Disk> { new Disk { Model = "<x>" } });
-        Check(html.Contains("a&amp;b") && !html.Contains("a&b") && html.Contains("&lt;x&gt;") && html.Contains("data:image/"), "report");
+        string html = Report.Build(tree, null, new List<Disk> { new Disk { Model = "<x>" } }, new List<string> { "<y>" });
+        Check(html.Contains("a&amp;b") && !html.Contains("a&b") && html.Contains("&lt;x&gt;") && html.Contains("&lt;y&gt;") && html.Contains("data:image/"), "report");
 
         var ata = new byte[512];
         new byte[] { 5, 0, 0, 100, 100, 7 }.CopyTo(ata, 2);
@@ -179,6 +182,120 @@ static class SelfTest
         finally { Directory.Delete(root + @"\swapped"); }
         Check(freed == 1000 && skipped == 2, "cleaning freed " + freed + ", skipped " + skipped);
         Check(File.Exists(outside + @"\foreign") && File.Exists(root + @"\new.tmp") && File.Exists(root + @"\busy.tmp") && !Directory.Exists(root + @"\sub"), "cleaning result");
+    }
+
+    static void Moving(string root)
+    {
+        string from = root + @"\from", to = root + @"\to";
+        Put(from + @"\a\one.bin", 3000, 1, 40);
+        Put(from + @"\two.bin", 5000, 2);
+        Put(from + @"\zero.bin", 0);
+        Directory.CreateDirectory(from + @"\empty");
+        DateTime written = File.GetLastWriteTimeUtc(from + @"\a\one.bin");
+        File.SetAttributes(from + @"\two.bin", FileAttributes.ReadOnly);
+
+        try { Mover.Move(from, to, new Job { Cancel = true }); Check(false, "cancelled move finished"); } catch (OperationCanceledException) { }
+        Check(File.Exists(from + @"\two.bin") && Directory.GetFileSystemEntries(root).Length == 1, "cancelled move left something");
+        // Another program keeps one file open: nothing may be lost.
+        using (File.Open(from + @"\zero.bin", FileMode.Open, FileAccess.Read, FileShare.Read))
+            Check(Mover.Move(from, to, new Job()) != null, "file in use was not reported");
+        Check(File.Exists(from + @"\zero.bin") && !File.Exists(from + @"\two.bin") && Directory.GetFiles(from, "*", SearchOption.AllDirectories).Length == 1, "move left the wrong files");
+        Check(File.ReadAllBytes(to + @"\a\one.bin").SequenceEqual(Enumerable.Repeat((byte)1, 3000)) && File.GetLastWriteTimeUtc(to + @"\a\one.bin") == written && new FileInfo(to + @"\two.bin").Length == 5000 && File.Exists(to + @"\zero.bin") && Directory.Exists(to + @"\empty"), "moved content");
+        try { Mover.Move(from, to, new Job()); Check(false, "move overwrote a folder"); } catch (IOException) { }
+        Check(Mover.Move(from, root + @"\to2", new Job()) == null && Files.IsGone(from), "complete move");
+        File.SetAttributes(to + @"\two.bin", FileAttributes.Normal);
+
+        Link(root + @"\to\link", root + @"\to2");
+        try { Mover.Move(to, root + @"\to3", new Job()); Check(false, "moved a folder with links"); } catch (IOException) { }
+        finally { Directory.Delete(root + @"\to\link"); }
+        foreach (string p in new[] { @"C:\Windows\x", @"C:\Program Files\Game", @"C:\Users\Jan\AppData\Local\x", @"D:\SteamLibrary\steamapps\common\x" }) Check(Mover.Refuse(p) != null, "should not be moved: " + p);
+        Check(Mover.Refuse(@"C:\Users\Jan\Videos") == null && Mover.Refuse(@"D:\Filmy") == null, "should be movable");
+
+        // A duplicate goes only while its twin still exists unchanged.
+        Put(root + @"\d\keep.jpg", 2000, 5);
+        Put(root + @"\d\copy1.jpg", 2000, 5);
+        Put(root + @"\d\copy2.jpg", 2000, 5);
+        Node d = new Scanner().Scan(root + @"\d");
+        Func<string, Node> file = name => d.Children.Single(n => n.Name == name);
+        var g = new CleanGroup { Files = new List<Node> { file("copy1.jpg") }, Keep = new Dictionary<Node, Node> { { file("copy1.jpg"), file("keep.jpg") }, { file("copy2.jpg"), file("keep.jpg") } } };
+        int skipped = 0;
+        Check(Cleaner.Clean(g, IntPtr.Zero, ref skipped) == 2000 && skipped == 0, "duplicate");
+        File.Delete(root + @"\d\keep.jpg");
+        g.Files = new List<Node> { file("copy2.jpg") };
+        Check(Cleaner.Clean(g, IntPtr.Zero, ref skipped) == 0 && skipped == 1 && File.Exists(root + @"\d\copy2.jpg"), "deleted the last copy");
+        Check(!Cleaner.DeleteExact(root + @"\d\copy2.jpg", 1), "deleted a changed file");
+    }
+
+    static void Remembering(string root)
+    {
+        string keep = Snapshot.Folder;
+        Snapshot.Folder = root;
+        try
+        {
+            DateTime today = DateTime.Today;
+            const string sectors = "Wymienione uszkodzone sektory";
+            Func<long, Disk> disk = n => { var d = new Disk { Model = "HDD", Serial = "1", Size = 5, Health = Health.Good }; d.Errors[sectors] = n; return d; };
+            Check(SmartHistory.Update(new List<Disk> { disk(8) }, today.AddDays(-90)).Count == 0, "first reading");
+            Disk same = disk(8), worse = disk(12);
+            Check(SmartHistory.Update(new List<Disk> { same }, today.AddDays(-30)).Count == 0 && !same.Worsening && same.Health == Health.Good, "stable disk");
+            Check(SmartHistory.Update(new List<Disk> { worse }, today).Single().EndsWith("+4") && worse.Worsening && worse.Health == Health.Warning, "worsening disk");
+            Disk again = disk(12);
+            Check(SmartHistory.Update(new List<Disk> { again }, today).Count == 0 && again.Worsening && SmartHistory.Of(again).Count == 3, "second look the same day");
+
+            const long G = 1L << 30;
+            Func<int, Func<int, long>, List<SpacePoint>> points = (n, free) => Enumerable.Range(0, n).Select(i => new SpacePoint { Date = Store.Day(today.AddDays(i - n + 1)), Free = free(i) }).ToList();
+            Check(SpaceHistory.DaysLeft(points(11, i => (30 - i) * G), today) == 20, "days left");
+            Check(SpaceHistory.DaysLeft(points(11, i => 30 * G), today) == null && SpaceHistory.DaysLeft(points(11, i => (30 + i) * G), today) == null && SpaceHistory.DaysLeft(points(4, i => (30 - i) * G), today) == null, "no forecast");
+
+            var bad = new Disk { Model = "SSD", Health = Health.Bad };
+            var warned = new Dictionary<string, string>();
+            var full = new Dictionary<string, Tuple<string, long, long>> { { @"C:\", Tuple.Create("k", 1 * G, 100 * G) } };
+            Func<int, int> alerts = day => Monitor.Alerts(new List<Disk> { bad }, new List<string>(), full, new Dictionary<string, List<SpacePoint>>(), warned, today.AddDays(day)).Count;
+            Check(alerts(0) == 2 && alerts(3) == 0 && alerts(7) == 2, "alerts once a week");
+            new System.Xml.XmlDocument().LoadXml(Monitor.TaskXml(@"PC\A&B", @"C:\x & y\a.exe", true).Replace("UTF-16", "UTF-8"));
+
+            Visit.Log("nic", 5);
+            Check(Visit.Current.Started == null, "work outside a visit");
+            Visit.Start(new List<Disk> { disk(8), bad }, new DateTime(2026, 1, 2, 10, 30, 0));
+            Visit.Log("Kosz <b>", 3 * G);
+            Visit.Log("Kosz <b>", 1 * G);
+            Visit v = Visit.Current;
+            Check(v.Work.Single().Bytes == 4 * G && v.Disks.Count == 2, "visit");
+            v.Free = new Dictionary<string, long> { { @"C:\", 10 * G } };
+            string html = Report.BuildVisit(v, new List<Disk> { disk(8), new Disk { Model = "NOWY" } }, new Dictionary<string, long> { { @"C:\", 94 * G } }, new List<string> { "rada" });
+            Check(html.Contains("Przybyło wolnego miejsca: " + Files.Format(84 * G)) && html.Contains("Kosz &lt;b&gt;") && html.Contains("nowy dysk") && html.Contains("wyjęty") && html.Contains("rada"), "visit report");
+            v.Finish();
+            Check(Visit.Current.Started == null && File.Exists(root + @"\visit-2026-01-02-1030.json"), "finished visit");
+            File.WriteAllText(root + @"\visit.json", "{broken");
+            Check(Visit.Current.Started == null, "damaged file");
+        }
+        finally { Snapshot.Folder = keep; }
+    }
+
+    static void Advising()
+    {
+        string c = Path.GetPathRoot(Environment.SystemDirectory);
+        Func<string, Explanation> explain = path =>
+        {
+            Node n = new Node { Name = path.Substring(0, 3), Children = new List<Node>() };
+            foreach (string part in path.Substring(3).Split('\\')) n = new Node { Name = part, Parent = n, Children = part.Contains(".sys") || part.Contains(".pst") ? null : new List<Node>() };
+            return Advice.Explain(n);
+        };
+        Check(explain(c + "hiberfil.sys").Action == SystemAction.Hibernation && explain(c + @"Windows\WinSxS").Action == SystemAction.Components && explain(c + "Windows.old").Action == SystemAction.PreviousWindows && explain(c + "System Volume Information").Action == SystemAction.RestorePoints, "Windows tools");
+        Check(explain((c[0] == 'Q' ? 'R' : 'Q') + @":\Windows.old").Action == null, "Windows tool offered for another disk");
+        Check(explain(c + @"Windows\System32").Text.StartsWith("Windows.") && explain(c + "pagefile.sys").Action == null && explain(c + @"Users\Jan\poczta.pst").Text.StartsWith("Poczta") && explain(@"D:\cos").Text.StartsWith("Nie znam"), "explanations");
+
+        var groups = new[] { 1, 1, 2, 4 }.Select((level, i) => new CleanGroup { Level = level, Size = 10 + i }).ToList();
+        Check(FreeSpace.Choose(groups, 5).Single() == groups[1] && FreeSpace.Choose(groups, 1000).Count == 2, "preselected something risky");
+        Func<string, CleanGroup> game = played => FreeSpace.SteamGame("\"appid\" \"620\" \"name\" \"Portal 2\" \"SizeOnDisk\" \"12000000000\" \"LastPlayed\" \"" + played + "\"", new DateTime(2020, 1, 1), new DateTime(2025, 1, 1));
+        Check(game("1500000000").Url == "steam://uninstall/620" && game("0").Note.StartsWith("Nigdy") && game("1750000000") == null, "Steam game");
+        Check(Advice.NewDiskSize(150000000000) == 256 && Advice.NewDiskSize(300000000000) == 512 && Advice.NewDiskSize(900000000000) == 2000 && Advice.NewDiskSize(long.MaxValue) == 0, "new disk size");
+
+        var none = new Dictionary<string, List<SpacePoint>>();
+        Func<Disk, string> advice = d => Advice.Recommend(new List<Disk> { d }, new DriveInfo[0], none, DateTime.Today)[0];
+        Check(advice(new Disk { Health = Health.Bad }).Contains("jak najszybciej") && advice(new Disk { Health = Health.Good, Ssd = true }).StartsWith("Dyski nie") && advice(new Disk()).StartsWith("Nie wszystkie") && advice(new Disk { Health = Health.Good, Hours = 50000 }).Contains("w ciągu roku"), "recommendations");
+        string text = Advice.Replacement(new Disk { Model = "M", Health = Health.Bad }, 1, "C:", new Scanner { CloudFiles = 3, Encrypted = 1 }, c, null);
+        Check(text.Contains("tylko w chmurze: 3") && text.Contains("EFS") && text.Contains("Nie udało się sprawdzić BitLockera"), "replacement check");
     }
 
     static void Link(string link, string target)

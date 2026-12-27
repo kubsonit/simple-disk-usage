@@ -51,10 +51,14 @@ class Job
 // shortcut: hard-linked files (mostly C:\Windows\WinSxS) are counted once per link, read file IDs when exact Windows folder size matters
 sealed class Scanner : Job
 {
+    public long Links, CloudFiles, CloudBytes, Encrypted; // things that a plain copy misses or breaks
+    public int DeniedFolders;
+
     public Node Scan(string path)
     {
         var root = new Node { Name = path, Children = new List<Node>() };
         Fill(root, path, 0);
+        DeniedFolders = root.Denied;
         return root;
     }
 
@@ -76,7 +80,7 @@ sealed class Scanner : Job
             {
                 if (d.Name == "." || d.Name == "..") continue;
                 // Junctions and symbolic links lead elsewhere; OneDrive folders are reparse points too, but hold real files.
-                if ((d.Attributes & 0x400) != 0 && (d.ReparseTag & 0x20000000) != 0) continue;
+                if ((d.Attributes & 0x400) != 0 && (d.ReparseTag & 0x20000000) != 0) { Interlocked.Increment(ref Links); continue; }
                 var n = new Node { Name = d.Name, Parent = folder, Modified = (long)d.WriteHigh << 32 | d.WriteLow };
                 n.Used = Math.Max(n.Modified, Math.Max((long)d.AccessHigh << 32 | d.AccessLow, (long)d.CreateHigh << 32 | d.CreateLow));
                 if ((d.Attributes & 0x10) != 0) n.Children = new List<Node>();
@@ -84,6 +88,8 @@ sealed class Scanner : Job
                 {
                     n.Files = 1;
                     n.Size = (long)d.SizeHigh << 32 | d.SizeLow;
+                    if ((d.Attributes & (0x1000 | 0x40000 | 0x400000)) != 0) { Interlocked.Increment(ref CloudFiles); Interlocked.Add(ref CloudBytes, n.Size); }
+                    if ((d.Attributes & 0x4000) != 0) Interlocked.Increment(ref Encrypted);
                     // Sparse, compressed, offline and cloud-only files take less space than their length.
                     if ((d.Attributes & (0x200 | 0x800 | 0x1000 | 0x400000)) != 0)
                     {

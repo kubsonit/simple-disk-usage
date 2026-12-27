@@ -99,6 +99,8 @@ static class Setup
         string folder = DefaultFolder(), uninstaller = Path.Combine(folder, Uninstaller);
         File.Delete(Path.Combine(folder, Exe)); // first, because it fails when the program is running
         foreach (string file in Shortcuts) File.Delete(file);
+        // The background check, when it was turned on. An error only means that there was none.
+        using (var p = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /F /TN \"" + App.Name + "\"") { UseShellExecute = false, CreateNoWindow = true })) p.WaitForExit();
         Registry.LocalMachine.DeleteSubKey(Key, false);
         // A running file cannot delete itself. rmdir without /s leaves a folder that holds anything else.
         string system = Environment.SystemDirectory;

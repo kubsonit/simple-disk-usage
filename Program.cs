@@ -19,8 +19,9 @@ static class Program
             try { SelfTest.Run(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
         }
-        Native.EnableBackupPrivilege();
         Application.EnableVisualStyles();
+        if (args.Length == 1 && args[0] == Monitor.Argument) { Monitor.Run(); return 0; }
+        Native.EnableBackupPrivilege();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.Run(new MainForm());
         return 0;
@@ -42,7 +43,7 @@ sealed class MainForm : Form
     readonly FlowLayoutPanel path = new FlowLayoutPanel { Anchor = AnchorStyles.Left | AnchorStyles.Right, AutoSize = true, AccessibleName = "Ścieżka" }; // wraps, so a long path stays visible
     readonly ToolTip tip = new ToolTip();
     readonly Label status = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false, ForeColor = Soft };
-    readonly Button copy, update, up, rescan, pick, clean, health, report, show, delete;
+    readonly Button copy, update, up, rescan, pick, free, clean, health, service, what, show, delete;
     readonly ComboBox views = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Widok" };
     readonly Treemap map;
     readonly Timer progress = new Timer { Interval = 200 }, hourly = new Timer { Interval = 60 * 60 * 1000 };
@@ -53,6 +54,7 @@ sealed class MainForm : Form
     Job job; // not null while something slow is running
     string jobText;
     bool busy;
+    Scanner lastScan;
     Snapshot before; // an earlier scan of the same disk, or null
     string typeFilter; // the opened file type in the Types view
     List<List<Node>> duplicates;
@@ -90,7 +92,22 @@ sealed class MainForm : Form
         delete = MakeButton("Usuń do Kosza", () => DeleteSelected(false));
         clean = MakeButton("Czyszczenie…", () => { using (var f = new CleanForm(this, S)) f.ShowDialog(this); LoadDrives(); });
         health = MakeButton("Stan dysków…", () => { using (var f = new HealthForm(this, S)) f.ShowDialog(this); });
-        report = MakeButton("Raport dla klienta…", MakeReport);
+        free = MakeButton("Zwolnij miejsce…", FreeUpSpace);
+        what = MakeButton("Co to jest?", ExplainSelected);
+        var serviceMenu = new ContextMenuStrip();
+        service = MakeButton("Serwis  ▾", () => serviceMenu.Show(service, new Point(service.Width, 0)));
+        serviceMenu.Items.Add("Przyjęcie komputera", null, (s, e) => StartVisit());
+        serviceMenu.Items.Add("Wydanie komputera…", null, (s, e) => FinishVisit());
+        serviceMenu.Items.Add(new ToolStripSeparator());
+        serviceMenu.Items.Add("Raport o dysku…", null, (s, e) => MakeReport());
+        serviceMenu.Items.Add("Kontrola przed wymianą dysku", null, (s, e) => CheckReplacement());
+        serviceMenu.Opening += (s, e) =>
+        {
+            string started = Visit.Current.Started;
+            serviceMenu.Items[0].Text = started == null ? "Przyjęcie komputera" : "Przyjęcie od nowa (obecne: " + started + ")";
+            serviceMenu.Items[1].Enabled = started != null;
+            serviceMenu.Items[3].Enabled = serviceMenu.Items[4].Enabled = Ready;
+        };
         update = MakeButton("Sprawdź aktualizacje", UpdateClicked);
         hourly.Tick += (s, e) => CheckForUpdate(false);
         Shown += (s, e) => { hourly.Start(); CheckForUpdate(false); };
@@ -126,7 +143,7 @@ sealed class MainForm : Form
 
         var left = new Panel { Dock = DockStyle.Left, Width = S(250), BackColor = Paper, Padding = new Padding(S(10)) };
         var tools = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true };
-        foreach (Button b in new[] { pick, clean, health, report, update })
+        foreach (Button b in new[] { pick, free, clean, health, service, update })
         {
             b.MinimumSize = new Size(S(222), 0);
             tools.Controls.Add(b);
@@ -135,7 +152,7 @@ sealed class MainForm : Form
         left.Controls.Add(tools);
 
         Panel top = MakeBar(DockStyle.Top, path, new Control[] { up }, new Control[] { views, rescan });
-        Panel bottom = MakeBar(DockStyle.Bottom, status, new Control[0], new Control[] { show, delete });
+        Panel bottom = MakeBar(DockStyle.Bottom, status, new Control[0], new Control[] { what, show, delete });
         // Docking runs from the last added control to the first.
         Controls.Add(list);
         Controls.Add(map);
@@ -183,9 +200,11 @@ sealed class MainForm : Form
     ContextMenuStrip MakeMenu()
     {
         var menu = new ContextMenuStrip();
+        menu.Items.Add("Co to jest?", null, (s, e) => ExplainSelected());
         menu.Items.Add("Pokaż w Eksploratorze", null, (s, e) => ShowInExplorer());
         menu.Items.Add("Kopiuj ścieżkę", null, (s, e) => Copy(string.Join(Environment.NewLine, Selection().Select(n => n.FullPath))));
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Przenieś na inny dysk…", null, (s, e) => MoveSelected());
         menu.Items.Add("Usuń do Kosza", null, (s, e) => DeleteSelected(false));
         menu.Items.Add("Usuń trwale…", null, (s, e) => DeleteSelected(true));
         menu.Opening += (s, e) => e.Cancel = Selection().Count == 0;
@@ -289,6 +308,7 @@ sealed class MainForm : Form
         LoadDrives();
         if (tree == null) return;
         before = earlier;
+        lastScan = s;
         duplicates = null;
         typeFilter = null;
         list.Columns[5].Width = before == null ? 0 : S(90);
@@ -318,7 +338,7 @@ sealed class MainForm : Form
         list.Visible = Ready && Mode != FolderView.Map;
         map.Visible = Ready && Mode == FolderView.Map;
         hint.Visible = !Ready;
-        path.Enabled = update.Enabled = drives.Enabled = pick.Enabled = clean.Enabled = views.Enabled = !busy;
+        path.Enabled = update.Enabled = service.Enabled = health.Enabled = drives.Enabled = pick.Enabled = clean.Enabled = views.Enabled = !busy;
         rescan.Text = job != null ? "Zatrzymaj" : "Skanuj ponownie";
         UpdateButtons();
     }
@@ -428,7 +448,7 @@ sealed class MainForm : Form
     {
         Node target = folder;
         var j = new Job();
-        var found = await RunJob(j, "Porównywanie plików od 1 MB", () => Analysis.Duplicates(target, j));
+        var found = await RunJob(j, "Porównywanie plików od 1 MB", () => Analysis.Duplicates(Analysis.AllFiles(target, true), j));
         if (IsDisposed) return;
         if (found == null) { views.SelectedIndex = 0; return; }
         duplicates = found;
@@ -513,7 +533,8 @@ sealed class MainForm : Form
     {
         up.Enabled = Ready && (folder.Parent != null || typeFilter != null);
         rescan.Enabled = job != null || Ready;
-        report.Enabled = Ready;
+        free.Enabled = Ready && Root.Name == Path.GetPathRoot(Root.Name);
+        what.Enabled = Selection().Count == 1;
         show.Enabled = delete.Enabled = Selection().Count > 0;
     }
 
@@ -522,6 +543,7 @@ sealed class MainForm : Form
         if (e.KeyCode == Keys.Enter) OpenSelected();
         else if (e.KeyCode == Keys.Back) GoUp();
         else if (e.KeyCode == Keys.Delete) DeleteSelected(e.Shift);
+        else if (e.KeyCode == Keys.F1) ExplainSelected();
         else if (e.KeyCode == Keys.F5) RescanOrStop();
         else if (e.KeyCode == Keys.A && e.Control) for (int i = 0; i < rows.Count; i++) list.SelectedIndices.Add(i);
         else return;
@@ -558,25 +580,146 @@ sealed class MainForm : Form
     async void MakeReport()
     {
         if (!Ready) return;
+        Node root = Root;
+        await SaveReport("Raport", (disks, advice) => Report.Build(root, before, disks, advice));
+    }
+
+    async Task<bool> SaveReport(string name, Func<List<Disk>, List<string>, string> build)
+    {
         string file;
-        using (var d = new SaveFileDialog { Filter = "Strona HTML|*.html", FileName = "Raport " + Environment.MachineName + " " + DateTime.Now.ToString("yyyy-MM-dd") + ".html", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
+        using (var d = new SaveFileDialog { Filter = "Strona HTML|*.html", FileName = name + " " + Environment.MachineName + " " + DateTime.Now.ToString("yyyy-MM-dd") + ".html", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
         {
-            if (d.ShowDialog(this) != DialogResult.OK) return;
+            if (d.ShowDialog(this) != DialogResult.OK) return false;
             file = d.FileName;
         }
-        Node root = Root, view = folder;
-        string error = null;
-        string done = await RunJob(new Job(), "Tworzenie raportu", () =>
+        string done = null;
+        try
         {
-            try { File.WriteAllText(file, Report.Build(root, before, Disk.ReadAll())); }
-            catch (IOException e) { error = e.Message; }
-            catch (UnauthorizedAccessException e) { error = e.Message; }
-            return file;
+            done = await RunJob(new Job(), "Tworzenie raportu", () =>
+            {
+                var disks = Monitor.ReadDisks();
+                File.WriteAllText(file, build(disks, Monitor.Advise(disks)));
+                return file;
+            });
+        }
+        catch (IOException e) { ShowProblem(e.Message); }
+        catch (UnauthorizedAccessException e) { ShowProblem(e.Message); }
+        if (done != null) Process.Start(Explorer, "\"" + file + "\""); // through Explorer, so the browser does not inherit administrator rights
+        return done != null;
+    }
+
+    void ShowProblem(string text) { if (!IsDisposed) MessageBox.Show(this, text, App.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+
+    // --- service visit ---
+
+    async void StartVisit()
+    {
+        if (busy) return;
+        if (Visit.Current.Started != null && MessageBox.Show(this, "Zacząć przyjęcie od nowa? Dane obecnej wizyty przepadną.", App.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        try
+        {
+            var v = await RunJob(new Job(), "Zapisywanie stanu dysków", () => Visit.Start(Monitor.ReadDisks(), DateTime.Now));
+            if (v != null) status.Text = "Przyjęto komputer. Zapisano wolne miejsce i stan dysków: " + v.Disks.Count + ".";
+        }
+        catch (IOException e) { ShowProblem(e.Message); }
+        catch (UnauthorizedAccessException e) { ShowProblem(e.Message); }
+    }
+
+    async void FinishVisit()
+    {
+        Visit v = Visit.Current;
+        if (busy || v.Started == null) return;
+        bool saved = await SaveReport("Raport z serwisu", (disks, advice) => Report.BuildVisit(v, disks, SpaceHistory.RealDrives(disks).ToDictionary(d => d.Name, d => d.TotalFreeSpace), advice));
+        if (!saved || IsDisposed || MessageBox.Show(this, "Raport jest zapisany. Zakończyć wizytę?", App.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        try { v.Finish(); }
+        catch (IOException e) { ShowProblem(e.Message); }
+        catch (UnauthorizedAccessException e) { ShowProblem(e.Message); }
+    }
+
+    async void CheckReplacement()
+    {
+        if (!Ready) return;
+        string root = Path.GetPathRoot(Root.Name), scanned = Root.Name;
+        bool? locked = Advice.BitLocker(root);
+        string text = await RunJob(new Job(), "Sprawdzanie dysku", () =>
+        {
+            Disk disk = Monitor.ReadDisks().FirstOrDefault(d => d.Letters.Split(' ').Contains(root.TrimEnd('\\')));
+            if (disk == null) return "To nie jest dysk w tym komputerze, więc nie da się go sprawdzić.";
+            long used = SpaceHistory.RealDrives(new List<Disk> { disk }).Sum(d => d.TotalSize - d.TotalFreeSpace);
+            return Advice.Replacement(disk, used, disk.Letters, lastScan, scanned, locked);
         });
-        if (IsDisposed) return;
+        if (text != null && !IsDisposed) MessageBox.Show(this, text + "\n\nCtrl+C kopiuje ten tekst.", "Kontrola przed wymianą dysku", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    // --- advice ---
+
+    void FreeUpSpace()
+    {
+        if (!Ready) return;
+        bool changed;
+        using (var f = new CleanForm(this, S, Root)) { f.ShowDialog(this); changed = f.Changed; }
+        LoadDrives();
+        if (changed) RescanOrStop();
+    }
+
+    async void ExplainSelected()
+    {
+        var s = Selection();
+        if (s.Count != 1) return;
+        Explanation x = Advice.Explain(s[0]);
+        string title = "Co to jest? " + s[0].Name, text = s[0].FullPath + "\n" + Files.Format(s[0].Size) + "\n\n" + x.Text;
+        if (x.Action == null) { MessageBox.Show(this, text, title, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (MessageBox.Show(this, text + "\n\n" + x.Action.Name + "?\n" + x.Action.Effect, title, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        try
+        {
+            var j = new Job();
+            Process p = x.Action.Start();
+            string code = await RunJob(j, x.Action.Name + ". Zatrzymaj przestaje tylko czekać", () => { while (!j.Cancel && !p.WaitForExit(300)) { } return p.HasExited ? p.ExitCode.ToString() : ""; });
+            if (code == null || IsDisposed) return;
+            if (code == "0" || code == "3010") status.Text = "Gotowe: " + x.Action.Name + ". Kliknij Skanuj ponownie, aby zobaczyć zmianę."; // 3010: finishes after a restart
+            else ShowProblem("Windows zgłosił błąd " + code + ".");
+        }
+        catch (System.ComponentModel.Win32Exception e) { if (e.NativeErrorCode != 1223) ShowProblem(e.Message); }
+    }
+
+    // --- moving ---
+
+    async void MoveSelected()
+    {
+        var s = Selection();
+        if (s.Count != 1 || !s[0].IsFolder) { ShowProblem("Zaznacz jeden folder."); return; }
+        Node n = s[0], view = folder;
+        string source = n.FullPath, refused = Mover.Refuse(source), target;
+        if (refused != null) { ShowProblem(refused); return; }
+        using (var d = new FolderBrowserDialog { Description = "Dokąd przenieść „" + n.Name + "”? Wybierz folder na innym dysku." })
+        {
+            if (d.ShowDialog(this) != DialogResult.OK) return;
+            target = Node.Join(d.SelectedPath, n.Name);
+        }
+        if (Snapshot.VolumeKey(Path.GetPathRoot(source)) == Snapshot.VolumeKey(Path.GetPathRoot(target))) { ShowProblem("Wybierz folder na innym dysku. Przeniesienie w obrębie jednego dysku nie zwolni miejsca."); return; }
+        try
+        {
+            if (!target.StartsWith("\\\\") && new DriveInfo(target).AvailableFreeSpace < n.Size + n.Size / 20) { ShowProblem("Na docelowym dysku jest za mało miejsca."); return; }
+        }
+        catch (IOException e) { ShowProblem(e.Message); return; }
+        if (MessageBox.Show(this, "Przenieść " + Files.Format(n.Size) + "?\n\nZ: " + source + "\nDo: " + target + "\n\nProgram skopiuje pliki, porówna każdy z oryginałem i dopiero wtedy usunie oryginał. Skróty i programy, które używają starego miejsca, trzeba potem poprawić.", App.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        string left = null;
+        bool moved = false;
+        try
+        {
+            var j = new Job();
+            await RunJob(j, "Przenoszenie " + n.Name + ": kopiowanie i porównywanie", () => { left = Mover.Move(source, target, j); moved = true; return ""; });
+        }
+        catch (OperationCanceledException) { status.Text = "Przerwano. Oryginał jest nienaruszony."; return; }
+        catch (IOException e) { ShowProblem(e.Message + "\n\nOryginał jest nienaruszony."); return; }
+        catch (UnauthorizedAccessException e) { ShowProblem(e.Message + "\n\nOryginał jest nienaruszony."); return; }
+        catch (System.ComponentModel.Win32Exception e) { ShowProblem(e.Message + "\n\nOryginał jest nienaruszony."); return; }
+        if (!moved || IsDisposed) return;
+        Visit.Log("Przeniesione na " + Path.GetPathRoot(target), n.Size);
+        n.Parent.Replace(n, left == null ? null : new Scanner().Scan(source));
+        LoadDrives();
         Open(view);
-        if (error != null) MessageBox.Show(this, error, App.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        else if (done != null) Process.Start(Explorer, "\"" + file + "\""); // through Explorer, so the browser does not inherit administrator rights
+        if (left != null) ShowProblem(left); else status.Text = "Przeniesiono do " + target;
     }
 
     static string Explorer { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"); } }
@@ -645,7 +788,8 @@ sealed class MainForm : Form
             MessageBox.Show(this, "Tych elementów nie można tu usunąć, bo są częścią systemu albo mają nietypową nazwę:\n\n" + Names(blocked), App.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        string size = Files.Format(items.Sum(n => n.Size));
+        long bytes = items.Sum(n => n.Size);
+        string size = Files.Format(bytes);
         string question = permanently ? "Usunąć TRWALE (" + size + ")? Tego nie da się cofnąć." : "Przenieść do Kosza (" + size + ")?";
         if (Mode == FolderView.Duplicates && duplicates.Any(g => g.All(items.Contains))) question += "\n\nUWAGA: co najmniej jeden plik ma zaznaczone WSZYSTKIE kopie. Nie zostanie żadna.";
         if (MessageBox.Show(this, question + "\n\n" + Names(items), App.Name, MessageBoxButtons.YesNo, permanently ? MessageBoxIcon.Warning : MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
@@ -673,7 +817,8 @@ sealed class MainForm : Form
         finally { if (!IsDisposed) { LoadDrives(); Open(view); } }
         if (IsDisposed) return;
         if (error != null) MessageBox.Show(this, error + " Plik może być używany przez inny program.", App.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        else if (!permanently) status.Text = "Przeniesiono do Kosza: " + size + ". Miejsce zwolni się po opróżnieniu Kosza.";
+        else if (permanently) Visit.Log("Usunięte wybrane pliki i foldery", bytes);
+        else status.Text = "Przeniesiono do Kosza: " + size + ". Miejsce zwolni się po opróżnieniu Kosza.";
     }
 
     static string Names(List<Node> items)
@@ -683,40 +828,3 @@ sealed class MainForm : Form
 }
 
 sealed class SmoothList : ListView { public SmoothList() { DoubleBuffered = true; } }
-
-sealed class HealthForm : Form
-{
-    public HealthForm(Form owner, Func<int, int> s)
-    {
-        AutoScaleMode = AutoScaleMode.None;
-        Font = owner.Font;
-        Icon = owner.Icon;
-        Text = "Stan dysków (SMART)";
-        BackColor = Color.White;
-        ClientSize = new Size(s(1080), s(320));
-        StartPosition = FormStartPosition.CenterParent;
-        ShowInTaskbar = MinimizeBox = false;
-        var list = new SmoothList { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, BorderStyle = BorderStyle.None, AccessibleName = "Dyski", SmallImageList = new ImageList { ImageSize = new Size(1, s(30)) } };
-        var note = new Label { Dock = DockStyle.Bottom, Height = s(44), Padding = new Padding(s(8), 0, s(8), 0), TextAlign = ContentAlignment.MiddleLeft, Text = "Odczytywanie…" };
-        string[] heads = { "Dysk", "Litery", "Typ", "Rozmiar", "Stan", "Temperatura", "Czas pracy", "Żywotność SSD", "Zapisano", "Uwagi" };
-        int[] widths = { 240, 60, 80, 80, 80, 90, 90, 100, 80, 170 };
-        for (int i = 0; i < heads.Length; i++) list.Columns.Add(heads[i], s(widths[i]));
-        list.ShowItemToolTips = true; // long notes
-        Controls.Add(list);
-        Controls.Add(note);
-        KeyPreview = true;
-        KeyDown += (o, e) => { if (e.KeyCode == Keys.Escape) Close(); };
-        Shown += async (o, e) =>
-        {
-            var disks = await Task.Run(() => Disk.ReadAll()); // a sleeping disk needs seconds to spin up
-            if (IsDisposed) return;
-            foreach (Disk d in disks)
-            {
-                string notes = string.Join("; ", d.Notes);
-                list.Items.Add(new ListViewItem(new[] { d.Model, d.Letters, d.Bus + (d.Ssd ? " SSD" : ""), Files.Format(d.Size), d.HealthText, d.Temperature == null ? "" : d.Temperature + " °C", d.Hours == null ? "" : d.Hours.Value.ToString("N0") + " h", d.LifeLeft == null ? "" : d.LifeLeft + "%", d.Written == null ? "" : Files.Format(d.Written.Value), notes })
-                { ToolTipText = notes, UseItemStyleForSubItems = true, BackColor = d.Health == Health.Bad ? Color.FromArgb(255, 226, 220) : d.Health == Health.Warning ? Color.FromArgb(255, 243, 205) : Color.White });
-            }
-            note.Text = "„Dobry” znaczy, że dysk nie zgłasza problemów. Nie wyklucza to nagłej awarii." + (Snapshot.IsAdmin ? "" : " Dyski w stacjach USB wymagają uruchomienia programu jako administrator.");
-        };
-    }
-}

@@ -9,5 +9,5 @@ using System.Reflection;
 
 static class App
 {
-    public const string Name = "Simple Disk Usage", Publisher = "kubson.dev", Version = "1.3.0";
+    public const string Name = "Simple Disk Usage", Publisher = "kubson.dev", Version = "1.4.0";
 }

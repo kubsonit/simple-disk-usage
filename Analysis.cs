@@ -58,6 +58,14 @@ static class Analysis
         return dot >= 0 && Extensions.TryGetValue(n.Name.Substring(dot), out type) ? type : Other;
     }
 
+    // Photos, films, music, documents and archives, judged by the extension alone.
+    public static bool IsPersonal(string name)
+    {
+        int dot = name.LastIndexOf('.');
+        string type;
+        return dot >= 0 && Extensions.TryGetValue(name.Substring(dot), out type) && type != Programs;
+    }
+
     public static int Level(string path) { return path.TrimEnd('\\').Split('\\').Length; } // level of the items inside: C:\ -> 1
 
     public static Dictionary<string, List<Node>> ByType(Node folder)
@@ -126,10 +134,10 @@ static class Analysis
 
     // Groups of identical files from 1 MB up, the most wasted space first.
     // shortcut: reading a file can refresh its "opened" date where Windows records it, look at old files before duplicates there
-    public static List<List<Node>> Duplicates(Node folder, Job job)
+    public static List<List<Node>> Duplicates(IEnumerable<Node> files, Job job)
     {
         var result = new List<List<Node>>();
-        foreach (var sameSize in AllFiles(folder, true).Where(n => n.Size >= MB).GroupBy(n => n.Size).Where(g => g.Count() > 1).ToList())
+        foreach (var sameSize in files.Where(n => n.Size >= MB).GroupBy(n => n.Size).Where(g => g.Count() > 1).ToList())
         {
             var ids = new HashSet<string>(); // two names of one file (hard links) are not two copies
             foreach (var sameStart in GroupByHash(sameSize, 65536, ids, job))
@@ -138,6 +146,9 @@ static class Analysis
         }
         return result.OrderByDescending(g => g[0].Size * (g.Count - 1)).ToList();
     }
+
+    // Null when the file cannot be read.
+    public static string FullHash(string path, Job job) { return Hash(path, long.MaxValue, null, job); }
 
     static List<List<Node>> GroupByHash(IEnumerable<Node> files, long limit, HashSet<string> ids, Job job)
     {
@@ -235,6 +246,9 @@ sealed class Snapshot
         sizes.TryGetValue(path, out old);
         return n.Size - old;
     }
+
+    // The serial number of a disk partition: the same under any letter.
+    public static string VolumeKey(string root) { string p = Prefix(root); return p == null ? null : p.TrimEnd('_'); }
 
     static string Prefix(string root)
     {

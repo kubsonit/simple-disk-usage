@@ -11,17 +11,23 @@ enum Health { Unknown, Good, Warning, Bad }
 
 sealed class Disk
 {
-    public string Model = "", Bus = "", Letters = "";
+    public const string CableErrors = "Błędy transmisji (zwykle kabel)";
+
+    public string Model = "", Serial = "", Bus = "", Letters = "";
     public long Size;
     public bool Ssd;
     public int? Temperature, LifeLeft; // Celsius, percent
     public long? Hours, Written;
     public Health Health;
     public List<string> Notes = new List<string>();
+    public Dictionary<string, long> Errors = new Dictionary<string, long>(); // counters that should stay at zero
+    public bool Worsening; // the counters grew since an earlier day
+
+    public string Key { get { return Model + "|" + Serial + "|" + Size; } } // the same disk in any computer or dock
 
     public string HealthText { get { return new[] { "Brak danych", "Dobry", "Uwaga", "Zły" }[(int)Health]; } }
 
-    void Raise(Health level, string note) { if (level > Health) Health = level; Notes.Add(note); }
+    public void Raise(Health level, string note) { if (level > Health) Health = level; Notes.Add(note); }
 
     public static List<Disk> ReadAll()
     {
@@ -50,6 +56,7 @@ sealed class Disk
         {
             bus = BitConverter.ToInt32(b, 28);
             disk.Model = (Text(b, 12) + " " + Text(b, 16)).Trim();
+            disk.Serial = Text(b, 24);
         }
         disk.Bus = bus == 17 ? "NVMe" : bus == 11 || bus == 3 ? "SATA" : bus == 7 ? "USB" : bus == 8 ? "RAID" : bus == 12 || bus == 13 ? "Karta pamięci" : bus == 14 || bus == 15 ? "Wirtualny" : "Inne";
         b = Query(h, 0x700A0, new byte[0], 256); // IOCTL_DISK_GET_DRIVE_GEOMETRY_EX
@@ -107,6 +114,7 @@ sealed class Disk
         long errors = BitConverter.ToInt64(d, 160);
         if ((d[0] & ~2) != 0) Raise(Health.Bad, "Dysk zgłasza stan krytyczny"); // bit 1 is temperature only
         if (d[3] < d[4]) Raise(Health.Bad, "Kończą się komórki zapasowe: " + d[3] + "%");
+        Errors["Błędy odczytu danych"] = errors;
         if (errors > 0) Raise(Health.Warning, "Błędy odczytu danych: " + errors);
         Judge(70);
     }
@@ -124,11 +132,12 @@ sealed class Disk
         // Makers use different attributes for the remaining life; the normalized value counts down from 100.
         if (Ssd) foreach (int id in new[] { 231, 202, 177, 233 })
             if (LifeLeft == null && value.ContainsKey(id) && value[id] <= 100) LifeLeft = value[id];
-        Action<int, string> check = (id, text) => { if (raw.ContainsKey(id) && raw[id] > 0) Raise(Health.Warning, text + ": " + raw[id]); };
+        Action<int, string> check = (id, text) => { if (!raw.ContainsKey(id)) return; Errors[text] = raw[id]; if (raw[id] > 0) Raise(Health.Warning, text + ": " + raw[id]); };
         check(5, "Wymienione uszkodzone sektory");
         check(197, "Sektory oczekujące na naprawę");
         check(198, "Sektory nie do odczytania");
-        if (raw.ContainsKey(199) && raw[199] > 0) Notes.Add("Błędy transmisji (zwykle kabel): " + raw[199]);
+        if (raw.ContainsKey(199)) Errors[CableErrors] = raw[199];
+        if (raw.ContainsKey(199) && raw[199] > 0) Notes.Add(CableErrors + ": " + raw[199]);
         Judge(Ssd ? 65 : 55);
     }
 
