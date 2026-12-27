@@ -58,3 +58,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 Używa kompilatora wbudowanego w Windows, uruchamia test i tworzy program oraz instalator. Numer wersji jest w `Version.cs`.
+
+## Licencja
+
+[MIT](LICENSE)
