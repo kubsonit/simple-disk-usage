@@ -35,13 +35,14 @@ sealed class MainForm : Form
     static readonly Color Paper = Color.FromArgb(241, 242, 244), Graphite = Color.FromArgb(30, 33, 38), Soft = Color.FromArgb(71, 76, 85), Mist = Color.FromArgb(214, 217, 222), Signal = Color.FromArgb(255, 67, 38), Selected = Color.FromArgb(255, 226, 220), Shade = Color.FromArgb(246, 247, 249);
 
     readonly float scale;
-    readonly Font glyphs;
+    readonly Font glyphs, bold;
     readonly ListBox drives = new ListBox { Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, BorderStyle = BorderStyle.None, BackColor = Paper, IntegralHeight = false, AccessibleName = "Dyski" };
     readonly SmoothList list = new SmoothList { Dock = DockStyle.Fill, View = View.Details, VirtualMode = true, OwnerDraw = true, FullRowSelect = true, HideSelection = false, BorderStyle = BorderStyle.None, HeaderStyle = ColumnHeaderStyle.Nonclickable, AccessibleName = "Zawartość folderu", Visible = false };
     readonly Label hint = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Soft, Text = "Kliknij dysk po lewej, aby sprawdzić, co zajmuje miejsce." };
-    readonly Label path = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false };
+    readonly FlowLayoutPanel path = new FlowLayoutPanel { Anchor = AnchorStyles.Left | AnchorStyles.Right, AutoSize = true, AccessibleName = "Ścieżka" }; // wraps, so a long path stays visible
+    readonly ToolTip tip = new ToolTip();
     readonly Label status = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false, ForeColor = Soft };
-    readonly Button up, rescan, pick, clean, health, report, show, delete;
+    readonly Button copy, up, rescan, pick, clean, health, report, show, delete;
     readonly ComboBox views = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Widok" };
     readonly Treemap map;
     readonly Timer progress = new Timer { Interval = 200 };
@@ -72,6 +73,15 @@ sealed class MainForm : Form
         MinimumSize = new Size(S(760), S(420));
         StartPosition = FormStartPosition.CenterScreen;
 
+        copy = MakeButton("\uE8C8", () => Copy(folder.FullPath));
+        copy.Font = glyphs;
+        copy.FlatAppearance.BorderSize = 0;
+        copy.Padding = Padding.Empty;
+        copy.Margin = new Padding(S(4), 0, 0, 0);
+        copy.AutoSize = false;
+        copy.Size = new Size(S(28), S(26));
+        copy.AccessibleName = "Kopiuj ścieżkę";
+        tip.SetToolTip(copy, copy.AccessibleName);
         up = MakeButton("W górę", GoUp);
         rescan = MakeButton("Skanuj ponownie", RescanOrStop);
         pick = MakeButton("Wybierz folder…", PickFolder);
@@ -89,7 +99,7 @@ sealed class MainForm : Form
         map.DoubleClick += (s, e) => OpenSelected();
 
         hint.Font = new Font(Font.FontFamily, 12);
-        path.Font = new Font("Segoe UI Semibold", 9.75f);
+        bold = new Font("Segoe UI Semibold", 9.75f);
         drives.ItemHeight = S(68);
         drives.DrawItem += DrawDrive;
         drives.MouseClick += (s, e) => { int i = drives.IndexFromPoint(e.Location); if (i >= 0) StartScan(((DriveInfo)drives.Items[i]).Name); };
@@ -154,9 +164,9 @@ sealed class MainForm : Form
         b.Margin = new Padding(S(3));
     }
 
-    Panel MakeBar(DockStyle dock, Label text, Control[] before, Control[] after)
+    Panel MakeBar(DockStyle dock, Control text, Control[] before, Control[] after)
     {
-        var bar = new TableLayoutPanel { Dock = dock, Height = S(50), RowCount = 1, ColumnCount = before.Length + 1 + after.Length, Padding = new Padding(S(8), S(5), S(8), S(5)) };
+        var bar = new TableLayoutPanel { Dock = dock, AutoSize = true, MinimumSize = new Size(0, S(50)), RowCount = 1, ColumnCount = before.Length + 1 + after.Length, Padding = new Padding(S(8), S(5), S(8), S(5)) };
         foreach (Control c in before.Concat(new Control[] { text }).Concat(after))
         {
             bar.ColumnStyles.Add(c == text ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
@@ -170,7 +180,7 @@ sealed class MainForm : Form
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("Pokaż w Eksploratorze", null, (s, e) => ShowInExplorer());
-        menu.Items.Add("Kopiuj ścieżkę", null, (s, e) => Clipboard.SetText(string.Join(Environment.NewLine, Selection().Select(n => n.FullPath))));
+        menu.Items.Add("Kopiuj ścieżkę", null, (s, e) => Copy(string.Join(Environment.NewLine, Selection().Select(n => n.FullPath))));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Usuń do Kosza", null, (s, e) => DeleteSelected(false));
         menu.Items.Add("Usuń trwale…", null, (s, e) => DeleteSelected(true));
@@ -213,7 +223,7 @@ sealed class MainForm : Form
         catch (UnauthorizedAccessException) { space = "Brak dostępu"; }
         using (var back = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? Color.White : Paper)) e.Graphics.FillRectangle(back, e.Bounds);
         Rectangle r = Rectangle.Inflate(e.Bounds, -S(10), -S(8));
-        TextRenderer.DrawText(e.Graphics, name, path.Font, new Rectangle(r.X, r.Y, r.Width, S(20)), Graphite, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(e.Graphics, name, bold, new Rectangle(r.X, r.Y, r.Width, S(20)), Graphite, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         DrawBar(e.Graphics, new Rectangle(r.X, r.Y + S(24), r.Width, S(6)), used, used > 0.9 ? Signal : Graphite);
         TextRenderer.DrawText(e.Graphics, space, Font, new Rectangle(r.X, r.Y + S(33), r.Width, S(20)), Soft, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         e.DrawFocusRectangle();
@@ -304,7 +314,7 @@ sealed class MainForm : Form
         list.Visible = Ready && Mode != FolderView.Map;
         map.Visible = Ready && Mode == FolderView.Map;
         hint.Visible = !Ready;
-        drives.Enabled = pick.Enabled = clean.Enabled = views.Enabled = !busy;
+        path.Enabled = drives.Enabled = pick.Enabled = clean.Enabled = views.Enabled = !busy;
         rescan.Text = job != null ? "Zatrzymaj" : "Skanuj ponownie";
         UpdateButtons();
     }
@@ -320,7 +330,7 @@ sealed class MainForm : Form
         list.VirtualListSize = 0; // a shorter list would otherwise keep the old scroll position and fail
         list.VirtualListSize = rows.Count;
         list.Columns[4].Text = Mode == FolderView.Old ? "Ostatnio używany" : "Zmodyfikowano";
-        path.Text = target.FullPath + (typeFilter == null ? "" : "  ›  " + typeFilter);
+        ShowPath();
         map.ShowFolder(Mode == FolderView.Map ? target : null);
         SetBusy(false);
         FitColumns();
@@ -330,6 +340,56 @@ sealed class MainForm : Form
         list.Invalidate();
         if (!views.Focused) list.Focus(); // someone may be stepping through the views with the arrow keys
         ShowTotals();
+    }
+
+    // Every part of the path is a link to that folder.
+    void ShowPath()
+    {
+        path.SuspendLayout();
+        foreach (Control c in path.Controls.Cast<Control>().Where(c => c != copy).ToList()) c.Dispose();
+        path.Controls.Clear();
+        // Above the scanned folder there is nothing to show yet, so those parts start a scan.
+        string root = Root.Name, at = Path.GetPathRoot(root);
+        if (at.Length < root.TrimEnd('\\').Length)
+        {
+            AddPart(at, at, null);
+            string[] rest = root.Substring(at.Length).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < rest.Length - 1; i++) { at = Node.Join(at, rest[i]); AddPart(rest[i], at, null); }
+            AddPart(rest[rest.Length - 1], root, Root);
+        }
+        else AddPart(root, root, Root);
+        var below = new Stack<Node>();
+        for (Node n = folder; n.Parent != null; n = n.Parent) below.Push(n);
+        foreach (Node n in below) AddPart(n.Name, null, n);
+        if (typeFilter != null) path.Controls.Add(new Label { Text = "›  " + typeFilter, AutoSize = true, Margin = new Padding(0, S(4), 0, 0) });
+        path.Controls.Add(copy);
+        path.ResumeLayout();
+    }
+
+    void AddPart(string name, string scan, Node node)
+    {
+        bool last = node == folder;
+        var link = new LinkLabel { Text = name + (last || name.EndsWith("\\") ? "" : "\\"), AutoSize = true, UseMnemonic = false, Margin = new Padding(0, S(4), 0, 0), Padding = Padding.Empty, LinkBehavior = LinkBehavior.HoverUnderline, LinkColor = Graphite, ActiveLinkColor = Signal, AccessibleName = name };
+        link.LinkArea = new LinkArea(0, name.Length);
+        if (last) link.Font = bold;
+        if (node == null) tip.SetToolTip(link, "Skanuj " + scan);
+        // Later, because opening a folder replaces this very link.
+        link.LinkClicked += (s, e) => BeginInvoke((Action)(() =>
+        {
+            if (!Ready) return;
+            if (node == null) { drives.ClearSelected(); StartScan(scan); return; }
+            typeFilter = null;
+            Node from = folder;
+            while (from != null && from.Parent != node) from = from.Parent;
+            Open(node, from); // selects the folder we came from
+        }));
+        path.Controls.Add(link);
+    }
+
+    void Copy(string text)
+    {
+        try { Clipboard.SetText(text); status.Text = "Skopiowano: " + text; }
+        catch (System.Runtime.InteropServices.ExternalException) { status.Text = "Schowek jest zajęty przez inny program. Spróbuj ponownie."; }
     }
 
     List<Node> MakeRows()

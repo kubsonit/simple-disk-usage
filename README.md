@@ -15,6 +15,8 @@ Instalacja bez pytań, na przykład na komputerze klienta: `SimpleDiskUsage-Setu
 | Skanowanie dysku | kliknięcie dysku po lewej |
 | Wejście do folderu | dwuklik lub Enter |
 | Folder wyżej | Backspace |
+| Dowolny folder nadrzędny | kliknięcie elementu ścieżki nad tabelą |
+| Skopiowanie ścieżki | ikona obok ścieżki |
 | Do Kosza | Delete |
 | Usunięcie trwałe | Shift+Delete |
 | Ponowne skanowanie | F5 |
