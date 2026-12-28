@@ -1,6 +1,18 @@
 # Simple Disk Usage
 
-Pokazuje, które pliki i foldery zajmują najwięcej miejsca na dysku. Windows 10 i 11, 64-bit. Nie wymaga niczego poza systemem.
+Pokazuje, które pliki i foldery zajmują najwięcej miejsca na dysku, i pomaga je bezpiecznie zwolnić. Są dwie wersje, na Windows i na macOS. Żadna nie wymaga zewnętrznych bibliotek.
+
+| | Windows | macOS |
+|---|---|---|
+| System | Windows 10 i 11, 64-bit | macOS 13 lub nowszy |
+| Procesor | x64 | Apple, seria M (sprawdzone na M4 Pro) |
+| Technologia | C#, WinForms, .NET Framework 4 | Objective-C, AppKit |
+| Kod | główny folder repozytorium | [`macos/`](macos) |
+| Instalator | `SimpleDiskUsage-Setup.exe` | `SimpleDiskUsage-1.4.0.pkg` |
+| Stan dysków (SMART) | NVMe i SATA | NVMe |
+| Opis | poniżej | [macos/README.md](macos/README.md) |
+
+Dalsza część tego pliku dotyczy wersji na Windows.
 
 ## Instalacja
 

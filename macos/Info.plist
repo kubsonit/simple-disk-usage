@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>pl</string>
+	<key>CFBundleDisplayName</key><string>Simple Disk Usage</string>
+	<key>CFBundleExecutable</key><string>SimpleDiskUsage</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundleIdentifier</key><string>io.github.kubsonit.simple-disk-usage</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleLocalizations</key><array><string>pl</string></array>
+	<key>CFBundleName</key><string>Simple Disk Usage</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.4.0</string>
+	<key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+	<key>LSArchitecturePriority</key><array><string>arm64</string></array>
+	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>NSDesktopFolderUsageDescription</key><string>Program sprawdza, ile miejsca zajmują pliki na Biurku.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Program sprawdza, ile miejsca zajmują Dokumenty.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Program sprawdza, ile miejsca zajmują Pobrane.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>Program sprawdza, ile miejsca zajmują pliki na dysku sieciowym.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Program sprawdza, ile miejsca zajmują pliki na dysku zewnętrznym.</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSHumanReadableCopyright</key><string>kubson.dev, licencja MIT</string>
+</dict>
+</plist>
